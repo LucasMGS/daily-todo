@@ -88,6 +88,26 @@ function doneTask(index: string, date: string): void {
   console.log(`Toggled: ${lines[fileIndex]}`);
 }
 
+function undoTask(index: string, date: string): void {
+  const i = parseInt(index, 10);
+  const filePath = getFilePath(date);
+  const lines = readLines(filePath);
+  const tasks = lines.filter(l => l.startsWith('- ['));
+  if (i < 0 || i >= tasks.length) {
+    console.error(`Index ${i} out of range (0–${tasks.length - 1})`);
+    process.exit(1);
+  }
+  const target = tasks[i];
+  const fileIndex = lines.indexOf(target);
+  if (!target.startsWith('- [x]')) {
+    console.log(`Already not done: ${target}`);
+    return;
+  }
+  lines[fileIndex] = target.replace('- [x]', '- [ ]');
+  writeLines(filePath, lines);
+  console.log(`Undone: ${lines[fileIndex]}`);
+}
+
 function deleteTask(index: string, date: string): void {
   const i = parseInt(index, 10);
   const filePath = getFilePath(date);
@@ -102,6 +122,29 @@ function deleteTask(index: string, date: string): void {
   lines.splice(fileIndex, 1);
   writeLines(filePath, lines);
   console.log(`Deleted: ${target}`);
+}
+
+function migrateTasks(fromDate: string, toDate: string): void {
+  const fromPath = getFilePath(fromDate);
+  const toPath = getFilePath(toDate);
+  const fromLines = readLines(fromPath);
+  const pending = fromLines.filter(l => l.startsWith('- [ ]'));
+  if (pending.length === 0) {
+    console.log(`No pending tasks on ${fromDate} to migrate.`);
+    return;
+  }
+  const toLines = readLines(toPath);
+  if (toLines[toLines.length - 1] === '') toLines.pop();
+  const existing = new Set(toLines.filter(l => l.startsWith('- [')));
+  let moved = 0;
+  for (const task of pending) {
+    if (existing.has(task)) continue;
+    toLines.push(task);
+    existing.add(task);
+    moved++;
+  }
+  writeLines(toPath, toLines);
+  console.log(`Migrated ${moved} task(s) from ${fromDate} to ${toDate}.`);
 }
 
 // --- Commander wiring ---
@@ -134,10 +177,53 @@ program
   .action((index, opts) => doneTask(index, resolveDate(opts)));
 
 program
+  .command('undo <index>')
+  .description('Mark a done task as not done by index')
+  .option('--date <YYYY-MM-DD>', 'Target date (default: today)')
+  .option('--yesterday', 'Target yesterday')
+  .action((index, opts) => undoTask(index, resolveDate(opts)));
+
+program
   .command('delete <index>')
   .description('Delete a task by index')
   .option('--date <YYYY-MM-DD>', 'Target date (default: today)')
   .option('--yesterday', 'Target yesterday')
   .action((index, opts) => deleteTask(index, resolveDate(opts)));
+
+program
+  .command('migrate')
+  .description("Move yesterday's pending tasks to today")
+  .option('--from <YYYY-MM-DD>', 'Source date (default: yesterday)')
+  .option('--to <YYYY-MM-DD>', 'Target date (default: today)')
+  .action(opts => {
+    const dateRe = /^\d{4}-\d{2}-\d{2}$/;
+    for (const [k, v] of [['from', opts.from], ['to', opts.to]]) {
+      if (v && !dateRe.test(v)) {
+        console.error(`Invalid ${k} date: "${v}". Expected YYYY-MM-DD.`);
+        process.exit(1);
+      }
+    }
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const from = opts.from ?? localDateString(yesterday);
+    const to = opts.to ?? localDateString(new Date());
+    migrateTasks(from, to);
+  });
+
+program
+  .command('help [command]')
+  .description('Show help for all commands, or detailed help for one command')
+  .action(command => {
+    if (command) {
+      const cmd = program.commands.find(c => c.name() === command);
+      if (!cmd) {
+        console.error(`Unknown command: "${command}"`);
+        process.exit(1);
+      }
+      cmd.outputHelp();
+    } else {
+      program.outputHelp();
+    }
+  });
 
 program.parse(process.argv);
