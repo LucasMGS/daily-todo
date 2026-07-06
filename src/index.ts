@@ -57,6 +57,37 @@ function addTask(task: string, date: string): void {
   console.log(`Added: ${task}`);
 }
 
+function lastTodoDate(): string | null {
+  if (!fs.existsSync(TODOS_DIR)) return null;
+  const today = localDateString(new Date());
+  const dates = fs
+    .readdirSync(TODOS_DIR)
+    .filter(f => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+    .map(f => f.replace(/\.md$/, ''))
+    .filter(d => d < today)
+    .sort();
+  return dates.length > 0 ? dates[dates.length - 1] : null;
+}
+
+function listAllTasks(): void {
+  if (!fs.existsSync(TODOS_DIR)) {
+    console.log('No todo files found.');
+    return;
+  }
+  const files = fs
+    .readdirSync(TODOS_DIR)
+    .filter(f => /^\d{4}-\d{2}-\d{2}\.md$/.test(f))
+    .sort();
+  if (files.length === 0) {
+    console.log('No todo files found.');
+    return;
+  }
+  files.forEach((file, fi) => {
+    if (fi > 0) console.log('');
+    listTasks(file.replace(/\.md$/, ''));
+  });
+}
+
 function listTasks(date: string): void {
   const filePath = getFilePath(date);
   const lines = readLines(filePath);
@@ -163,11 +194,28 @@ program
   .action((task, opts) => addTask(task, resolveDate(opts)));
 
 program
-  .command('list')
-  .description('List tasks')
+  .command('list [date]')
+  .description('List tasks for a date (default: today), or all dates with --all')
+  .option('--all', 'List tasks from all todo files')
+  .option('--last', 'List the most recent day with todos before today')
   .option('--date <YYYY-MM-DD>', 'Target date (default: today)')
   .option('--yesterday', 'Target yesterday')
-  .action(opts => listTasks(resolveDate(opts)));
+  .action((date, opts) => {
+    if (opts.all) {
+      listAllTasks();
+      return;
+    }
+    if (opts.last) {
+      const last = lastTodoDate();
+      if (!last) {
+        console.log('No todo files found before today.');
+        return;
+      }
+      listTasks(last);
+      return;
+    }
+    listTasks(resolveDate({ ...opts, date: date ?? opts.date }));
+  });
 
 program
   .command('done <index>')
@@ -191,11 +239,12 @@ program
   .action((index, opts) => deleteTask(index, resolveDate(opts)));
 
 program
-  .command('migrate')
-  .description("Move yesterday's pending tasks to today")
+  .command('migrate [date]')
+  .description("Move a date's pending tasks to today (default source: yesterday)")
   .option('--from <YYYY-MM-DD>', 'Source date (default: yesterday)')
   .option('--to <YYYY-MM-DD>', 'Target date (default: today)')
-  .action(opts => {
+  .action((date, opts) => {
+    if (date) opts.from = date;
     const dateRe = /^\d{4}-\d{2}-\d{2}$/;
     for (const [k, v] of [['from', opts.from], ['to', opts.to]]) {
       if (v && !dateRe.test(v)) {
